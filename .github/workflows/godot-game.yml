@@ -1,0 +1,189 @@
+name: Build and publish ASTRALIS Game 0.1.0
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'godot/**'
+      - 'scripts/**'
+      - '.github/workflows/godot-game.yml'
+permissions:
+  contents: read
+concurrency:
+  group: astralis-godot-game
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      GODOT_TAG: 4.7.2-stable
+      GODOT_TEMPLATE_VERSION: 4.7.2.stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore official editor and templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/godot-engine
+            ~/AppData/Roaming/Godot/export_templates/4.7.2.stable
+          key: godot-standard-4.7.2-win64-official-v1
+      - name: Download verified official Godot binaries
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $download = Join-Path $env:RUNNER_TEMP 'godot-download'
+          New-Item -ItemType Directory -Force $download | Out-Null
+          $tag = $env:GODOT_TAG
+          $names = @("Godot_v$($tag)_win64.exe.zip","Godot_v$($tag)_export_templates.tpz")
+          $release = gh api "repos/godotengine/godot-builds/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $release.tag_name -ne $tag) { throw 'Official Godot release unavailable' }
+          foreach ($name in $names) {
+            $asset = $release.assets | Where-Object name -eq $name | Select-Object -First 1
+            if (!$asset) { throw "Missing official release asset: $name" }
+            $dest = Join-Path $download $name
+            gh release download $tag --repo godotengine/godot-builds --pattern $name --dir $download
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $dest)) { throw "Download failed: $name" }
+            if ((Get-Item $dest).Length -ne $asset.size) { throw "Incorrect asset size: $name" }
+            if ($asset.digest -and $asset.digest.StartsWith('sha256:')) {
+              if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset.digest.Substring(7)) { throw "Digest mismatch: $name" }
+            } else { throw "Official release digest absent: $name" }
+          }
+          $engine = Join-Path $env:RUNNER_TEMP 'godot-engine'
+          Expand-Archive -Path (Join-Path $download $names[0]) -DestinationPath $engine -Force
+          $templateRoot = Join-Path $env:APPDATA "Godot/export_templates/$env:GODOT_TEMPLATE_VERSION"
+          New-Item -ItemType Directory -Force $templateRoot | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $download $names[1]))
+          try {
+            foreach ($entry in $zip.Entries) {
+              if ($entry.Name -and ($entry.FullName -match '^templates/(windows[^/]*|version\.txt|[^/]*\.dll)$' -or $entry.FullName -match '^templates/(d3d12|D3D12)/')) {
+                $rel = $entry.FullName.Substring(10)
+                $dest = Join-Path $templateRoot $rel
+                New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$dest,$true)
+              }
+            }
+          } finally { $zip.Dispose() }
+          if (!(Test-Path (Join-Path $templateRoot 'windows_release_x86_64.exe'))) { throw 'Windows release template missing' }
+          Remove-Item $download -Recurse -Force
+      - name: Validate Godot version
+        shell: pwsh
+        run: |
+          $editor = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'godot-engine') -Filter '*_console.exe' -File -Recurse | Select-Object -First 1
+          if (!$editor) { throw 'Godot console binary missing' }
+          $version = & $editor.FullName --version
+          Write-Host $version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^4\.7\.2\.stable') { throw 'Wrong Godot version' }
+          "GODOT_EXE=$($editor.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Import and validate project
+        shell: pwsh
+        run: |
+          & $env:GODOT_EXE --headless --path godot --editor --import 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/import.log"
+          if ($LASTEXITCODE -ne 0 -or (Select-String "$env:RUNNER_TEMP/import.log" -Pattern 'Parse Error|SCRIPT ERROR|Failed to load script' -Quiet)) { throw 'Godot import failed' }
+      - name: Test native Godot scene and local profile
+        shell: pwsh
+        run: |
+          $marker = Join-Path $env:RUNNER_TEMP 'source-ready.txt'
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          & $env:GODOT_EXE --headless --path godot --quit-after 600 -- --astralis-lang ru --astralis-smoke --astralis-smoke-marker $marker 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/source-test.log"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne 'ASTRALIS_GODOT_READY' -or (Select-String "$env:RUNNER_TEMP/source-test.log" -Pattern 'SCRIPT ERROR|ASTRALIS_SMOKE_FAILED|Parse Error' -Quiet)) { throw 'Scene/profile smoke failed' }
+      - name: Export Windows x64 release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          $output = Join-Path (Resolve-Path build) 'ASTRALIS.exe'
+          & $env:GODOT_EXE --headless --path godot --export-release "Windows Desktop" $output 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/export.log"
+          if ($LASTEXITCODE -ne 0 -or (Select-String "$env:RUNNER_TEMP/export.log" -Pattern 'SCRIPT ERROR|Parse Error|Export failed' -Quiet) -or !(Test-Path build/ASTRALIS.exe) -or !(Test-Path build/ASTRALIS.pck)) { throw 'Windows export failed' }
+          Get-ChildItem build -Recurse -File | Select-Object Name,Length
+          Invoke-WebRequest "https://raw.githubusercontent.com/godotengine/godot/$env:GODOT_TAG/LICENSE.txt" -OutFile build/GODOT-LICENSE.txt
+          Invoke-WebRequest "https://raw.githubusercontent.com/godotengine/godot/$env:GODOT_TAG/COPYRIGHT.txt" -OutFile build/GODOT-COPYRIGHT.txt
+      - name: Test exported Windows executable
+        shell: pwsh
+        run: |
+          $marker = Join-Path $env:RUNNER_TEMP 'export-ready.txt'
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          $exe = (Resolve-Path build/ASTRALIS.exe).Path
+          $stdout = Join-Path $env:RUNNER_TEMP 'player.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'player-error.log'
+          $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList ('--headless --quit-after 600 -- --astralis-lang en --astralis-smoke --astralis-smoke-marker "' + $marker + '"') -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Exported player timed out' }
+          Get-Content $stdout,$stderr -ErrorAction SilentlyContinue | Write-Host
+          if ($p.ExitCode -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne 'ASTRALIS_GODOT_READY') { throw 'Exported player smoke failed' }
+          if (Select-String -Path $stdout,$stderr -Pattern 'SCRIPT ERROR|ASTRALIS_SMOKE_FAILED|Parse Error' -Quiet) { throw 'Player script error' }
+      - name: Generate launcher delivery files
+        shell: powershell
+        run: |
+          ./scripts/New-GameRelease.ps1 -GameDirectory build -OutputDirectory (Join-Path $env:RUNNER_TEMP 'game-release') -Version 0.1.0 -Entrypoint ASTRALIS.exe
+      - name: Upload tested Windows game
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASTRALIS-Game-0.1.0-Godot-Windows
+          path: build/
+          if-no-files-found: error
+      - name: Upload launcher delivery assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASTRALIS-Game-0.1.0-Godot-Delivery
+          path: ${{ runner.temp }}/game-release/
+          if-no-files-found: error
+      - name: Preserve build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Godot-build-diagnostics
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: warn
+
+  publish:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ASTRALIS-Game-0.1.0-Godot-Windows
+          path: build
+      - name: Publish independently to game-current
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (!(Test-Path build/ASTRALIS.exe) -or !(Test-Path build/ASTRALIS.pck)) { throw 'Tested game artifact incomplete' }
+          ./scripts/Publish-Game.ps1 -GameDirectory build -Version 0.1.0
+      - name: Verify public launcher delivery channel
+        shell: pwsh
+        run: |
+          $base = 'https://github.com/IstikFramer/ASTRALIS-Game/releases/download/game-current/'
+          $dir = Join-Path $env:RUNNER_TEMP 'public-release'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $manifest = Join-Path $dir 'game-manifest.json'
+          curl.exe -fL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 180 "$($base)game-manifest.json" -o $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Public manifest unavailable' }
+          $m = Get-Content $manifest -Raw | ConvertFrom-Json
+          if ($m.schema -ne 1 -or $m.version -ne '0.1.0' -or $m.entrypoint -cne 'ASTRALIS.exe') { throw 'Invalid public manifest' }
+          foreach ($entry in $m.files) {
+            $local = Join-Path build $entry.path
+            if (!(Test-Path -LiteralPath $local -PathType Leaf)) { throw "Missing local file $($entry.path)" }
+            if ((Get-Item -LiteralPath $local).Length -ne $entry.size -or (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256) { throw "Manifest mismatch $($entry.path)" }
+          }
+          foreach ($name in @('ASTRALIS.exe','ASTRALIS.pck')) {
+            $entry = $m.files | Where-Object path -ceq $name | Select-Object -First 1
+            if (!$entry) { throw "Missing required game file $name" }
+            $file = Join-Path $dir $name
+            curl.exe -fL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 180 "$($base)$($entry.asset)" -o $file
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256) { throw "Public asset verification failed: $name" }
+          }
+          Write-Host "ASTRALIS_PUBLIC_GAME_READY $($m.version)"
