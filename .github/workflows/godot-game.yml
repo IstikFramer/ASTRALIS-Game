@@ -117,10 +117,17 @@ jobs:
           Get-Content $stdout,$stderr -ErrorAction SilentlyContinue | Write-Host
           if ($p.ExitCode -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne 'ASTRALIS_GODOT_READY') { throw 'Exported player smoke failed' }
           if (Select-String -Path $stdout,$stderr -Pattern 'SCRIPT ERROR|ASTRALIS_SMOKE_FAILED|Parse Error' -Quiet) { throw 'Player script error' }
+      - name: Set up Python for delivery packaging
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Generate launcher delivery files
-        shell: powershell
+        shell: pwsh
         run: |
-          ./scripts/New-GameRelease.ps1 -GameDirectory build -OutputDirectory (Join-Path $env:RUNNER_TEMP 'game-release') -Version 0.1.0 -Entrypoint ASTRALIS.exe
+          python scripts/publish_game.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging self-test failed' }
+          python scripts/publish_game.py --build build --output "$env:RUNNER_TEMP/game-release" --version 0.1.0
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
       - name: Upload tested Windows game
         uses: actions/upload-artifact@v4
         with:
@@ -144,7 +151,7 @@ jobs:
   publish:
     needs: windows
     if: github.ref == 'refs/heads/main'
-    runs-on: windows-2022
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
@@ -152,38 +159,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           name: ASTRALIS-Game-0.1.0-Godot-Windows
           path: build
-      - name: Publish independently to civilization-current
-        shell: pwsh
+      - name: Validate delivery packaging
+        run: python scripts/publish_game.py --self-test
+      - name: Publish civilization via Python and verify public SHA-256
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if (!(Test-Path build/ASTRALIS.exe) -or !(Test-Path build/ASTRALIS.pck)) { throw 'Tested game artifact incomplete' }
-          ./scripts/Publish-Game.ps1 -GameDirectory build -Version 0.1.0
-      - name: Verify public launcher delivery channel
-        shell: pwsh
-        run: |
-          $base = 'https://github.com/IstikFramer/ASTRALIS-Game/releases/download/civilization-current/'
-          $dir = Join-Path $env:RUNNER_TEMP 'public-release'
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          $manifest = Join-Path $dir 'game-manifest.json'
-          curl.exe -fL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 180 "$($base)game-manifest.json" -o $manifest
-          if ($LASTEXITCODE -ne 0) { throw 'Public manifest unavailable' }
-          $m = Get-Content $manifest -Raw | ConvertFrom-Json
-          if ($m.schema -ne 1 -or $m.version -ne '0.1.0' -or $m.entrypoint -cne 'ASTRALIS.exe') { throw 'Invalid public manifest' }
-          foreach ($entry in $m.files) {
-            $local = Join-Path build $entry.path
-            if (!(Test-Path -LiteralPath $local -PathType Leaf)) { throw "Missing local file $($entry.path)" }
-            if ((Get-Item -LiteralPath $local).Length -ne $entry.size -or (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256) { throw "Manifest mismatch $($entry.path)" }
-          }
-          foreach ($name in @('ASTRALIS.exe','ASTRALIS.pck')) {
-            $entry = $m.files | Where-Object path -ceq $name | Select-Object -First 1
-            if (!$entry) { throw "Missing required game file $name" }
-            $file = Join-Path $dir $name
-            curl.exe -fL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 180 "$($base)$($entry.asset)" -o $file
-            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256) { throw "Public asset verification failed: $name" }
-          }
-          Write-Host "ASTRALIS_PUBLIC_GAME_READY $($m.version)"
+        run: python scripts/publish_game.py --build build --version 0.1.0
