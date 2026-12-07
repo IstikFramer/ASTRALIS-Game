@@ -1,4 +1,4 @@
-name: Build and publish ASTRALIS Game 0.1.0
+name: Build and publish ASTRALIS Civilization 0.1.0
 on:
   workflow_dispatch:
   push:
@@ -87,13 +87,13 @@ jobs:
         run: |
           & $env:GODOT_EXE --headless --path godot --editor --import 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/import.log"
           if ($LASTEXITCODE -ne 0 -or (Select-String "$env:RUNNER_TEMP/import.log" -Pattern 'Parse Error|SCRIPT ERROR|Failed to load script' -Quiet)) { throw 'Godot import failed' }
-      - name: Test native Godot scene and local profile
+      - name: Test civilization simulation and save/load
         shell: pwsh
         run: |
           $marker = Join-Path $env:RUNNER_TEMP 'source-ready.txt'
           Remove-Item $marker -ErrorAction SilentlyContinue
           & $env:GODOT_EXE --headless --path godot --quit-after 600 -- --astralis-lang ru --astralis-smoke --astralis-smoke-marker $marker 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/source-test.log"
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne 'ASTRALIS_GODOT_READY' -or (Select-String "$env:RUNNER_TEMP/source-test.log" -Pattern 'SCRIPT ERROR|ASTRALIS_SMOKE_FAILED|Parse Error' -Quiet)) { throw 'Scene/profile smoke failed' }
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne 'ASTRALIS_GODOT_READY' -or (Select-String "$env:RUNNER_TEMP/source-test.log" -Pattern 'SCRIPT ERROR|ASTRALIS_SMOKE_FAILED|Parse Error' -Quiet)) { throw 'Civilization smoke failed' }
       - name: Export Windows x64 release
         shell: pwsh
         run: |
@@ -156,7 +156,7 @@ jobs:
         with:
           name: ASTRALIS-Game-0.1.0-Godot-Windows
           path: build
-      - name: Publish independently to game-current
+      - name: Publish independently to civilization-current
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
@@ -166,7 +166,7 @@ jobs:
       - name: Verify public launcher delivery channel
         shell: pwsh
         run: |
-          $base = 'https://github.com/IstikFramer/ASTRALIS-Game/releases/download/game-current/'
+          $base = 'https://github.com/IstikFramer/ASTRALIS-Game/releases/download/civilization-current/'
           $dir = Join-Path $env:RUNNER_TEMP 'public-release'
           New-Item -ItemType Directory -Force $dir | Out-Null
           $manifest = Join-Path $dir 'game-manifest.json'

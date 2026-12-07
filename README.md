@@ -1,13 +1,14 @@
-# ASTRALIS — Beyond the Horizon
+# ASTRALIS Civilization — 0.1.0
 
-Independent Windows game repository. Godot 4.7.2, Forward+, GDScript.
+Первая игровая альфа, отдельная от прежнего RPG-прототипа. Godot 4.7.2, Windows x64, GL Compatibility.
 
-## 0.1.0 — Awakening
-The first client foundation includes a cinematic splash, local profile and persistent UID, bilingual entry and settings screens, window mode and FPS limit. No online account backend or playable world yet.
+- Процедурная 3D-деревня: 30 жителей, 8 домов, ферма, лес, каменоломня, дороги, колодец.
+- Автономные жители: четыре профессии, голод, энергия, питание, отдых, добыча, строительные работы. Это правила симуляции, не LLM.
+- Склад ресурсов, автоматическое строительство домов, новые жители при наличии жилья и запасов.
+- Смена дня и ночи, пауза, x1/x5/x10/x100. Камера WASD, ПКМ поворот, колесо масштаб; ЛКМ выбор жителя.
+- Режим наблюдателя и бога (добавление ресурсов/дома), летопись событий, локальное сохранение.
+- Интерфейс на русском. Ранний прототип: нет полноценной навигации вокруг препятствий, сложных социальных отношений и кампании.
 
-## Build and delivery
-GitHub Actions uses official Godot binaries and Windows export templates, tests the source scene and exported player, and publishes game files to the `game-current` release only after successful checks. The SHA-256 manifest is uploaded last. The ASTRALIS launcher (0.4.2+) downloads this channel independently of launcher updates.
+Сборка проверяет запуск сцены, моделирование, сохранение/загрузку, экспорт Windows и публичный manifest. Канал доставки: `civilization-current`, совместимый с ASTRALIS Launcher 0.5.5+. Старый `game-current` не обновляется. Сохранение отдельно от файлов установки: `user://civilization.json` в ASTRALIS/Civilization.
 
-Launcher repository: https://github.com/IstikFramer/ASTRALIS
-
-First migrated from the successfully tested Godot source commit `bf392cc15d1449fd426e3f168776bc05f6130b99`. Real GPU rendering and visual quality still require a physical PC test.
+[Сборки](https://github.com/IstikFramer/ASTRALIS-Game/actions) · [Релизы](https://github.com/IstikFramer/ASTRALIS-Game/releases)

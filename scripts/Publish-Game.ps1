@@ -7,7 +7,7 @@ $ErrorActionPreference='Stop'
 $repo='IstikFramer/ASTRALIS-Game'
 if($env:GITHUB_REPOSITORY -cne $repo){throw 'Run only in the dedicated ASTRALIS-Game repository.'}
 if($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or [version]$Version -lt [version]'0.1.0'){throw 'Only accepted playable game versions >= 0.1.0 can be published.'}
-$tag='game-current'
+$tag='civilization-current'
 $out=Join-Path ([IO.Path]::GetTempPath()) ('astralis-publish-'+[Guid]::NewGuid().ToString('N'))
 function Invoke-GitHubCli($arguments){
  $result=& gh.exe @arguments
@@ -25,7 +25,7 @@ try{
   $viewExit=$LASTEXITCODE
  }finally{$ErrorActionPreference=$previousPreference}
  if($viewExit -ne 0){
-  Invoke-GitHubCli @('release','create',$tag,'--repo',$repo,'--title','ASTRALIS Game delivery','--notes','Game assets and current version manifest.','--latest=false','--target',$env:GITHUB_SHA)|Out-Null
+  Invoke-GitHubCli @('release','create',$tag,'--repo',$repo,'--title','ASTRALIS Civilization delivery','--notes','Civilization assets and current version manifest.','--latest=false','--target',$env:GITHUB_SHA)|Out-Null
   $r=Invoke-GitHubCli @('release','view',$tag,'--repo',$repo,'--json','assets')
  }
  $existing=@{}
