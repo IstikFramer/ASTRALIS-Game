@@ -157,7 +157,7 @@ jobs:
           name: ASTRALIS-Game-0.1.0-Godot-Windows
           path: build
       - name: Publish independently to civilization-current
-        shell: powershell
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
