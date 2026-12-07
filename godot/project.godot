@@ -1,0 +1,26 @@
+config_version=5
+
+[application]
+config/name="ASTRALIS"
+config/description="Beyond the Horizon"
+config/version="0.1.0"
+run/main_scene="res://ui/start.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0,0,0,1)
+config/use_custom_user_dir=true
+config/custom_user_dir="ASTRALIS/GameProfile"
+
+[display]
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+
+[rendering]
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.mobile="mobile"
+rendering_device/driver.windows="d3d12"
+environment/defaults/default_clear_color=Color(0,0,0,1)
